@@ -1,441 +1,220 @@
-extends Node2D
+extends "res://play.gd"
 
-const ATLAS = preload("res://atlas.png")
-const AREAS = ["Проходная","Гаражи","Эстакада","Стоянка","Погрузочная","Депо","Котельная","Ремзона","Ангары","Тупик","Причал","Дальний склад"]
-const N = 220
-const TOTAL = N*12
-const BASE = Vector2(129,608)
-const BIN = Vector2(336,551)
-const COST = [[15,420],[12,20],[10,30]]
-const NAMES = ["Магнит","Вылет","Захват"]
-const INK = Color("091323")
-const EDGE = Color("587697")
-const METAL = Color("9bb4cc")
-const GOLD = Color("ffbe36")
-const WHITE = Color("fff0d4")
-const FILE = "user://yard.dat"
-var sound = preload("res://audio.gd").new()
-var state = {area=0,levels=[1,1,1],cash=0,removed={},counts=[],vibrate=true,amb=2,fx=3}
-var pieces = []
-var hand = Vector2(219,466)
-var target = hand
-var finger = -1
-var cargo = []
-var weight = 0
-var cooldown = 0.0
-var strain = 0.0
-var pulling = -1
-var hint = ""
-var fade = 0.0
-var settings = false
-var clock = 0.0
-var squeak = 0.0
-var sparks = []
-var collapse = {}
-var top = 0.0
-var bottom = 768.0
-var gain = 0
-var flash = 0.0
-var saved = true
+const NIGHT = preload("res://night.png")
+const PARTS = preload("res://machines.png")
+const POSTER = preload("res://splash.png")
+const BRASS = Color("ffc458")
+const ICE = Color("8bddf5")
+const PANEL = Color("091626ed")
+const LABELS = ["Сила","Вылет","Объём","Скорость"]
 
-func _ready():
-	add_child(sound)
-	state.counts.resize(12)
-	state.counts.fill(0)
-	for path in [FILE,FILE+".bak"]:
-		if FileAccess.file_exists(path):
-			var f = FileAccess.open(path,FileAccess.READ)
-			if f:
-				var data = f.get_var()
-				if data is Dictionary and data.has("counts") and data.counts.size()==12:
-					state = data
-					break
-	sound.ambient = state.amb
-	sound.effects = state.fx
-	layout()
-	get_viewport().size_changed.connect(layout)
-	build()
+func number(value):
+	var n = float(value)
+	for unit in [""," тыс."," млн"," млрд"," трлн"," квадр."]:
+		if n < 1000:
+			return str(int(n)) if unit=="" else ("%.1f"%n).trim_suffix(".0")+unit
+		n /= 1000
+	return str(value)
 
-func layout():
-	var size = get_viewport_rect().size
-	var safe = Rect2(Vector2.ZERO,size)
-	if OS.has_feature("android"):
-		var ratio = size / Vector2(DisplayServer.screen_get_size())
-		var rect = DisplayServer.get_display_safe_area()
-		safe = Rect2(Vector2(rect.position)*ratio,Vector2(rect.size)*ratio)
-		safe.position.y = maxf(safe.position.y,32)
-		safe.size.y = minf(safe.size.y,size.y-safe.position.y-24)
-	scale = Vector2.ONE*minf(safe.size.x/432,safe.size.y/706)
-	position = safe.get_center()-Vector2(216,384)*scale
-	top = (safe.position.y-position.y)/scale.y
-	bottom = 768-top
+func label(x,y,w,title,px=14,col=WHITE,align=HORIZONTAL_ALIGNMENT_CENTER):
+	var f = ThemeDB.fallback_font
+	var pt = px
+	while pt>9 and f.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,pt).x>w:
+		pt-=1
+	draw_string_outline(f,Vector2(x,y),title,align,w,pt,3,Color("06101de8"))
+	draw_string(f,Vector2(x,y),title,align,w,pt,col)
 
-func save():
-	saved = false
-	var f = FileAccess.open(FILE+".tmp",FileAccess.WRITE)
-	if not f:
-		return
-	f.store_var(state)
-	f.flush()
-	var ok = f.get_error()==OK
-	f.close()
-	if not ok:
-		return
-	var dir = DirAccess.open("user://")
-	if dir.file_exists("yard.dat"):
-		if dir.rename("yard.dat","yard.dat.bak")!=OK:
-			return
-	saved = dir.rename("yard.dat.tmp","yard.dat")==OK
+func plate(rect,edge=Color("46627c")):
+	draw_rect(rect,PANEL)
+	draw_rect(rect,edge,false,1)
+	draw_line(rect.position+Vector2(1,1),rect.position+Vector2(rect.size.x-1,1),Color("66859c"),1)
 
-func _notification(what):
-	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:
-		cancel()
-		save()
-
-func build():
-	pieces.clear()
-	collapse.clear()
-	var rng = RandomNumberGenerator.new()
-	rng.seed = state.area+321
-	for pile in 20:
-		var center = Vector2(69+pile%5*74,210+floori(pile/5.0)*62)+Vector2(rng.randi_range(-6,6),rng.randi_range(-6,6))
-		var heavy = rng.randi_range(6,10) if (pile+state.area)%3 else rng.randi_range(11,15)
-		for j in 11:
-			var id = state.area*N+pieces.size()
-			var offset = Vector2.ZERO if j==0 else Vector2.RIGHT.rotated(j*2.4)*rng.randf_range(14,32)
-			var k = heavy if j==0 else rng.randi_range(0,5)
-			pieces.append({id=id,pile=pile,pos=center+offset,k=k,mass=3 if k>=11 else (2 if k>=6 else 1),gone=state.removed.has(id)})
-
-func visible_piece(i):
-	return not pieces[i].gone and (i%11<7 or pieces[i-i%11].gone)
-
-func capacity():
-	return 1+state.levels[2]*2
-
-func limit():
-	return [0,306,242,135][state.levels[1]]
-
-func tell(msg):
-	hint = msg
-	fade = 1.65
-
-func reject(msg):
-	if fade<.65 or hint!=msg:
-		sound.play("gear",.62)
-		tell(msg)
-
-func cancel():
-	finger = -1
-	cargo.clear()
-	weight = 0
-	pulling = -1
-	strain = 0
-
-func press(p,id):
-	if finger!=-1:
-		return
-	if settings:
-		if p.x>=68 and p.x<=364 and p.y>=288 and p.y<462:
-			match floori((p.y-288)/58):
-				0:
-					state.amb = (state.amb+1)%5
-					sound.ambient = state.amb
-				1:
-					state.fx = (state.fx+1)%5
-					sound.effects = state.fx
-				2: state.vibrate = not state.vibrate
-			sound.play("click")
-			save()
-		else:
-			settings = false
-		return
-	if p.y<top+65 and p.x>370:
-		settings = true
-		return
-	if p.y>bottom-87:
-		var slot = clampi(int(p.x/144),0,2)
-		var level = state.levels[slot]
-		if level==3:
-			tell("Максимальный уровень")
-		elif state.cash<COST[slot][level-1]:
-			reject("Не хватает лома · %d" % (COST[slot][level-1]-state.cash))
-		else:
-			state.cash -= COST[slot][level-1]
-			state.levels[slot]+=1
-			sound.play("ring",1.3)
-			tell(NAMES[slot]+" · ур. "+str(level+1))
-			save()
-		return
-	if p.y<top+119 and (p.x<76 or p.x>356):
-		var next = state.area+(-1 if p.x<76 else 1)
-		if next>=0 and next<12:
-			if next>0 and state.counts[next-1]<N:
-				reject("Сначала очистите участок")
-			else:
-				state.area = next
-				build()
-				save()
-		return
-	finger = id
-	sound.play("on")
-	move_hand(p)
-	hand = target
-	pick(0)
-
-func move_hand(p):
-	target = Vector2(clampf(p.x,30,402),clampf(p.y-44,limit(),607))
-	if p.y<limit()-5:
-		reject("Нужен вылет ур. "+str(state.levels[1]+1)) if state.levels[1]<3 else null
-
-func over_bin(p):
-	return Rect2(260,494,165,146).has_point(p)
-
-func release(p):
-	if cargo.size()>0 and over_bin(p):
-		var kinds = []
-		gain = 0
-		for i in cargo:
-			var item = pieces[i]
-			item.gone = true
-			state.removed[item.id] = true
-			state.counts[state.area]+=1
-			gain += item.mass
-			kinds.append(item.k)
-			if item.mass>1:
-				collapse[item.pile] = .42
-				burst(item.pos,9)
-		state.cash += gain
-		flash = .85
-		burst(BIN,5+weight*3)
-		sound.unload(kinds)
-		if state.vibrate:
-			Input.vibrate_handheld(12+weight*4,.42)
-		fade = 0
-		save()
-	elif weight:
-		tell("Отпустите над жёлтым лотком")
-	cancel()
-
-func _input(e):
-	var id = -2
-	if e is InputEventScreenTouch or e is InputEventScreenDrag:
-		id = e.index
-	elif not (e is InputEventMouseButton or e is InputEventMouseMotion):
-		return
-	var p = to_local(e.position)
-	if e is InputEventScreenTouch or e is InputEventMouseButton:
-		if e.canceled:
-			if id==finger:
-				cancel()
-		elif e.pressed:
-			press(p,id)
-		elif id==finger:
-			release(p)
-	elif id==finger:
-		move_hand(p)
-
-func need(item):
-	if item.k<6:
-		return 1
-	return 3 if state.area>2 else 2
-
-func pick(dt):
-	if weight>=capacity() or hand.y>471 or cooldown>0:
-		return
-	var best = -1
-	var score = 999.0
-	var blocked = ""
-	for i in N:
-		if not visible_piece(i) or i in cargo:
-			continue
-		var item = pieces[i]
-		var dist = hand.distance_to(item.pos)
-		if dist>43+state.levels[0]*4:
-			continue
-		if item.pos.y<limit()-10:
-			if state.levels[1]<3:
-				blocked = "Нужен вылет ур. "+str(state.levels[1]+1)
-			continue
-		if need(item)>state.levels[0]:
-			blocked = "Нужен магнит ур. "+str(need(item))
-			continue
-		if item.mass+weight>capacity():
-			continue
-		dist += item.mass*18
-		if dist<score:
-			score = dist
-			best = i
-	if best<0:
-		pulling = -1
-		if blocked and weight==0:
-			reject(blocked)
-		return
-	var piece = pieces[best]
-	if piece.mass>1:
-		if pulling!=best:
-			pulling = best
-			strain = 0
-			sound.play("gear",.8)
-		strain+=dt
-		if strain<.115*piece.mass:
-			return
-	cargo.append(best)
-	weight+=piece.mass
-	sound.play("click" if piece.mass==1 else "thud",1.2)
-	burst(piece.pos,3)
-	pulling = -1
-	cooldown = .065
-
-func burst(p,n):
-	for j in mini(n,54-sparks.size()):
-		sparks.append([p,Vector2(randf_range(-100,100),randf_range(-146,-36)),randf_range(.15,.43)])
-
-var fps_log_timer = 0.0
-
-func _process(dt):
-	fps_log_timer+=dt
-	if fps_log_timer>=5.0 and OS.is_debug_build() and OS.has_feature("android"):
-		fps_log_timer=0.0
-		print("Scrapyard FPS ",Engine.get_frames_per_second())
-	clock+=dt
-	flash-=dt
-	fade-=dt
-	cooldown-=dt
-	squeak-=dt
-	if finger!=-1:
-		if hand.distance_to(target)>22 and squeak<=0:
-			sound.play("gear",1.12,-26)
-			squeak = .74
-		hand = hand.lerp(target,1-exp(-dt*(44-weight*3)))
-		pick(dt)
-	else:
-		hand = hand.lerp(Vector2(219,466),1-exp(-dt*7))
-	sound.drive(finger!=-1,float(weight)/capacity())
-	for i in range(sparks.size()-1,-1,-1):
-		var a = sparks[i]
-		a[0]+=a[1]*dt
-		a[1].y+=490*dt
-		a[2]-=dt
-		if a[2]<=0:
-			sparks.remove_at(i)
-	for key in collapse.keys():
-		collapse[key]-=dt
-		if collapse[key]<=0:
-			collapse.erase(key)
-	queue_redraw()
-
+func sprite(k,p,dims):
+	var half = PARTS.get_size()/2
+	draw_texture_rect_region(PARTS,Rect2(p-dims*.5,dims),Rect2(Vector2(k%2,k/2)*half,half))
 
 func _draw():
-	_draw_scene()
-	_draw_bin()
-	_draw_yard()
-	_draw_machine()
-	_draw_hud()
-	_draw_effects()
+	if splash>0:
+		var frame = get_viewport_rect().size/scale
+		var poster_size = Vector2(frame.x,frame.x*POSTER.get_height()/POSTER.get_width())
+		draw_texture_rect(POSTER,Rect2(Vector2(216,384)-poster_size*.5,poster_size),false,Color(1,1,1,minf(1,splash*7)))
+		return
+	var edge = get_viewport_rect().size.y/scale.y*.5
+	var tint = [Color.WHITE,Color("e3e3ff"),Color("f7debd"),Color("b8e3ec")][(state.planet+state.area/3)%4]
+	draw_texture_rect(NIGHT,Rect2(0,384-edge,432,edge*2),false,tint)
+	for i in 54:
+		var p = Vector2(fposmod(i*173-clock*29,432),fposmod(i*311+clock*226,edge*2)+384-edge)
+		draw_line(p,p+Vector2(-1,7),Color("a2d4ff37"),1)
+	_draw_heap()
+	var ready_to_sell = weight>0 and hand.distance_to(BIN-Vector2(0,40))<89
+	if ready_to_sell:
+		draw_circle(BIN,78,Color("ffb01d37"))
+	sprite(2,BIN+Vector2(0,9),Vector2(164,150))
+	label(281,551,110,"ОТПУСТИТЕ" if ready_to_sell else "ПРИЁМ",13,BRASS)
+	_draw_crane()
+	for particle in sparks:
+		draw_circle(particle[0],1.7,Color(1,.75,.3,minf(particle[2]*4,1)))
+	_draw_status()
+	_draw_sale()
 	if settings:
-		_draw_settings()
+		_draw_controls()
 
-func _draw_scene():
-	var src = Rect2((state.area%2)*432,0,432,768)
-	draw_texture_rect_region(ATLAS,Rect2(0,0,432,768),src)
-	draw_rect(Rect2(0,768,432,120),Color("17263a"))
-	for i in 84:
-		var x = int(i*71+clock*35)%432
-		var y = 154+(i*113+int(clock*150))%700
-		draw_line(Vector2(x,y),Vector2(x-3,y+11),Color(0.55,0.68,0.8,0.38),1)
+func scrap(item,p,factor=1.0):
+	if item.k==16:
+		var side = 132 if state.area==0 else 96
+		sprite(0,p,Vector2(side,side)*factor)
+	else:
+		var dims = Vector2(128,112)*factor
+		var uv = Rect2(item.k%8*128,768+int(item.k/8)*112,128,112)
+		draw_texture_rect_region(ATLAS,Rect2(p-dims*.5,dims),uv,Color(1.23,1.22,1.18))
 
-func _draw_bin():
-	draw_circle(BIN+Vector2(0,22),68,Color(0.05,0.75,0.9,0.12))
-	draw_rect(Rect2(258,494,158,132),Color("080f1c"))
-	draw_rect(Rect2(264,500,146,119),Color("64788a"))
-	draw_rect(Rect2(270,506,134,91),Color("0b1524"))
-	draw_rect(Rect2(264,594,146,25),Color("e9a82e"))
-	for x in range(267,406,18):
-		draw_colored_polygon(PackedVector2Array([Vector2(x,595),Vector2(x+9,595),Vector2(x+1,618),Vector2(x-8,618)]),Color("182334"))
-	draw_string(ThemeDB.fallback_font,Vector2(318,581),"СЮДА",HORIZONTAL_ALIGNMENT_LEFT,72,12,Color("fff0d4"))
-
-func _draw_yard():
-	for i in N:
-		if not visible_piece(i) or i in cargo: continue
+func _draw_heap():
+	for i in pieces.size():
+		if not visible_piece(i) or i in cargo or i==pulling:
+			continue
 		var item = pieces[i]
 		var p = item.pos
-		if collapse.has(item.pile): p += Vector2(randf_range(-4,4),randf_range(-5,5))
-		if pulling==i: p += Vector2(randf_range(-2,2),randf_range(-2,2))
-		var src = Rect2((item.k%8)*128,768+int(item.k/8)*112,128,112)
-		draw_texture_rect_region(ATLAS,Rect2(p-Vector2(64,56),Vector2(128,112)),src)
+		if collapse.has(item.pile):
+			var t = collapse[item.pile]/.42
+			p+=Vector2(sin(i)*9,-16*abs(sin(t*6)))*t
+		if item.mass>1:
+			draw_set_transform(p+Vector2(0,26),0,Vector2(1,.29))
+			draw_circle(Vector2.ZERO,44,Color("05091096"))
+			draw_set_transform(Vector2.ZERO)
+		scrap(item,p)
+	if pulling>=0:
+		var item = pieces[pulling]
+		var t = clampf(strain,0,1)
+		var dest = hand+Vector2(0,24)
+		var p = item.pos.lerp(dest,smoothstep(0,1,t))
+		p.x+=sin(clock*45)*2*(1-t)
+		for j in 3:
+			var a = hand.lerp(p,(j+t)/3.0)
+			draw_line(a,a+Vector2(0,4),ICE,1.5)
+		scrap(item,p,1-t*.22)
 
-func _draw_machine():
-	draw_rect(Rect2(86,594,105,14),Color("070d18"))
-	draw_rect(Rect2(90,592,92,7),Color("52677c"))
-	draw_circle(BASE,24,Color("080e19")); draw_circle(BASE,18,Color("34465c")); draw_circle(BASE,11,Color("8193a1")); draw_circle(BASE,5,Color("182334"))
-	var elbow = Vector2(158,516).lerp(hand,0.38)
-	var wrist = hand+Vector2(0,22)
-	_draw_link(BASE+Vector2(0,-12),elbow,20)
-	_draw_link(elbow,wrist,15)
-	draw_circle(elbow,13,Color("101a28")); draw_circle(elbow,8,Color("8190a0")); draw_circle(elbow,3,Color("e2a947"))
-	draw_line(wrist,hand+Vector2(0,12),Color("080e18"),8)
-	var head = Rect2(hand+Vector2(-24,5),Vector2(48,18))
-	draw_rect(head,Color("0a1018")); draw_rect(Rect2(head.position+Vector2(2,2),Vector2(44,13)),Color("f1aa32"))
-	for k in 5:
-		draw_colored_polygon(PackedVector2Array([head.position+Vector2(4+k*9,2),head.position+Vector2(10+k*9,2),head.position+Vector2(4+k*9,15)]),Color("202638"))
-	draw_rect(Rect2(hand+Vector2(-27,20),Vector2(54,5)),Color("a5b8c2"))
-	for i in cargo.size():
-		var item = pieces[cargo[i]]
-		var src = Rect2((item.k%8)*128,768+int(item.k/8)*112,128,112)
-		draw_texture_rect_region(ATLAS,Rect2(hand+Vector2(-64+(i-(cargo.size()-1)*0.5)*15,-26),Vector2(128,112)),src)
+func link(a,b,w):
+	var normal = (b-a).normalized().orthogonal()
+	draw_line(a,b,Color("050c17"),w+5)
+	draw_line(a,b,Color("304966"),w)
+	draw_line(a+normal*w*.28,b+normal*w*.28,Color("90a5bb"),w*.25)
+	draw_line(a-normal*w*.35,b-normal*w*.35,Color("172638"),3)
+	draw_line(a.lerp(b,.1)-normal*w*.58,a.lerp(b,.85)-normal*w*.58,Color("d8a663"),2)
+	for t in [.18,.77]:
+		var p = a.lerp(b,t)
+		draw_line(p-normal*w*.5,p+normal*w*.5,INK,4)
+		draw_line(p-normal*w*.42,p+normal*w*.42,METAL,2)
 
-func _draw_link(a,b,w):
-	draw_line(a,b,Color("080e18"),w+5); draw_line(a,b,Color("455a70"),w); draw_line(a+Vector2(-2,-2),b+Vector2(-2,-2),Color("9aa8ad"),2)
-	for t in [0.2,0.82]:
-		var p=a.lerp(b,t)
-		draw_circle(p,w*0.34,Color("111b29")); draw_circle(p,w*0.19,Color("d39a3c"))
+func _draw_crane():
+	var foot = BASE-Vector2(0,33)
+	var wrist = hand-Vector2(0,21)
+	var bend = foot.lerp(wrist,.49)+Vector2(-59,-42)
+	bend.x = maxf(24,bend.x)
+	sprite(3,BASE-Vector2(0,10),Vector2(116,96))
+	link(foot,bend,19)
+	link(bend,wrist,14)
+	for pivot in [foot,bend,wrist]:
+		for pair in [[13,INK],[10,METAL],[8,Color("293b50")],[4,Color("db9a45")]]:
+			draw_circle(pivot,pair[0],pair[1])
+	var size_px = minf(91,58+state.levels[0]*3)
+	var push = Vector2(0,1.5*sin(clock*19)) if pulling>=0 else Vector2.ZERO
+	for j in cargo.size():
+		var a = j-(cargo.size()-1)*.5
+		var dx = a*minf(16,87.0/cargo.size())
+		scrap(pieces[cargo[j]],hand+Vector2(dx,25+abs(dx)*.22+sin(clock*7+j)*1.6),.74)
+	sprite(1,hand+push,Vector2(size_px,size_px*.77))
+	if pulling>=0 and strain>0:
+		draw_arc(hand,34,-PI/2,-PI/2+TAU*strain,32,BRASS,3)
+	if finger!=-1:
+		label(hand.x-39,hand.y-39,78,"%d / %d"%[weight,capacity()],13,BRASS)
 
-func _draw_hud():
-	var f = ThemeDB.fallback_font
+func _draw_status():
 	var done = state.counts[state.area]
-	draw_rect(Rect2(14,top+8,404,103),Color(0.035,0.06,0.1,0.91)); draw_rect(Rect2(14,top+8,3,103),Color("f2ae3b"))
-	draw_string(f,Vector2(28,top+32),"НОЧНАЯ СМЕНА",HORIZONTAL_ALIGNMENT_LEFT,170,11,Color("87a1b7"))
-	draw_string(f,Vector2(28,top+58),AREAS[state.area].to_upper(),HORIZONTAL_ALIGNMENT_LEFT,280,18,Color("fff0d4"))
-	draw_string(f,Vector2(28,top+83),"ЛОМ %d"%state.cash,HORIZONTAL_ALIGNMENT_LEFT,120,13,Color("ffc14a"))
-	draw_string(f,Vector2(160,top+83),"УЧАСТОК %d/%d"%[done,N],HORIZONTAL_ALIGNMENT_LEFT,150,12,Color("b8cad5"))
-	draw_string(f,Vector2(85,top+101),"ВСЕГО %d/%d"%[state.removed.size(),TOTAL],HORIZONTAL_ALIGNMENT_LEFT,160,11,Color("55d9de"))
-	draw_rect(Rect2(373,top+14,38,38),Color("30455c")); draw_circle(Vector2(392,top+33),10,Color("fff0d4")); draw_circle(Vector2(392,top+33),4,Color("30455c"))
-	draw_string(f,Vector2(26,top+101),"‹",HORIZONTAL_ALIGNMENT_LEFT,25,24,Color("ffc14a"))
-	draw_string(f,Vector2(389,top+101),"›",HORIZONTAL_ALIGNMENT_LEFT,25,24,Color("ffc14a"))
-	draw_rect(Rect2(14,bottom-76,404,68),Color(0.03,0.055,0.09,0.95))
-	for i in 3:
-		var x=20+i*132; var level=state.levels[i]; var cost=COST[i][mini(level-1,1)]; var affordable=level==3 or state.cash>=cost
-		draw_rect(Rect2(x,bottom-70,124,56),Color("263a50"))
-		draw_circle(Vector2(x+17,bottom-49),10,Color("f0b13c") if affordable else Color("627386"))
-		draw_string(f,Vector2(x+10,bottom-45),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,16,10,Color("172238"))
-		draw_string(f,Vector2(x+32,bottom-48),NAMES[i].to_upper(),HORIZONTAL_ALIGNMENT_LEFT,88,10,Color("e0e8e8"))
-		draw_string(f,Vector2(x+9,bottom-27),"МАКС" if level==3 else "УР.%d · %d¤"%[level,cost],HORIZONTAL_ALIGNMENT_LEFT,108,11,Color("ffc14a") if affordable else Color("8290a0"))
-	if fade>0:
-		draw_rect(Rect2(52,top+145,328,32),Color(0.02,0.04,0.07,0.9)); draw_string(f,Vector2(60,top+167),hint,HORIZONTAL_ALIGNMENT_CENTER,312,13,Color("fff0d4"))
-	if gain>0 and flash>0: draw_string(f,Vector2(337,486),"+%d¤"%gain,HORIZONTAL_ALIGNMENT_CENTER,80,16,Color("ffe272"))
-	if done>=N:
-		draw_rect(Rect2(69,top+185,294,44),Color("173d47"))
-		draw_string(f,Vector2(216-137,top+213),"УЧАСТОК ОЧИЩЕН · ДАЛЬШЕ ›",HORIZONTAL_ALIGNMENT_LEFT,274,12,Color("8ef0da"))
-		if state.area==11: draw_string(f,Vector2(216-100,top+239),"СМЕНА ЗАВЕРШЕНА · МАСТЕР!",HORIZONTAL_ALIGNMENT_LEFT,200,12,Color("ffd46b"))
-	if done==0 and not settings and finger==-1 and state.cash==0:
-		draw_rect(Rect2(142,431,148,30),Color(0.025,0.045,0.075,0.9))
-		draw_string(f,Vector2(170,450),"Ведите лом в лоток",HORIZONTAL_ALIGNMENT_LEFT,170,13,Color("fff0d4"))
-		for dot in 9:
-			var t=fposmod(float(dot)/8.0+clock*0.24,1.0)
-			var p=Vector2(216,390).lerp(Vector2(336,545),t)
-			draw_circle(p,2.4,Color("ffe08a",0.78))
-		draw_line(Vector2(336,545),Vector2(327,531),Color("ffe08a"),2)
-		draw_line(Vector2(336,545),Vector2(341,529),Color("ffe08a"),2)
+	var total = area_size(state.area)
+	var all = 0
+	for i in 12:
+		all+=area_size(i)
+	plate(Rect2(10,top+7,412,83))
+	label(24,top+30,158,"ПЛАНЕТА %02d"%[state.planet+1],13,ICE,HORIZONTAL_ALIGNMENT_LEFT)
+	label(174,top+30,175,number(maxi(0,state.cash-roundi(gain*clampf((flash-.04)/.78,0,1)))),18,BRASS,HORIZONTAL_ALIGNMENT_RIGHT)
+	var coin = Vector2(365,top+23)
+	draw_arc(coin,7,0,TAU,6,BRASS,4)
+	for j in 3:
+		draw_line(Vector2(382,top+16+j*6),Vector2(401,top+16+j*6),WHITE,2)
+	draw_line(Vector2(21,top+40),Vector2(411,top+40),Color("354861"),1)
+	label(12,top+71,38,"‹",27,METAL)
+	label(382,top+71,38,"›",27,BRASS)
+	label(53,top+63,215,"%02d   %s"%[state.area+1,"Первая смена" if state.area==0 and not state.legacy else AREAS[state.area]],15,WHITE,HORIZONTAL_ALIGNMENT_LEFT)
+	label(273,top+63,103,"%d / %d"%[done,total],14,WHITE,HORIZONTAL_ALIGNMENT_RIGHT)
+	draw_rect(Rect2(54,top+72,224,4),Color("374963"))
+	draw_rect(Rect2(54,top+72,224.0*done/total,4),BRASS)
+	label(285,top+81,91,"Мир %.1f%%"%(100.0*state.removed.size()/all),11,ICE,HORIZONTAL_ALIGNMENT_RIGHT)
+	var y = bottom-86
+	plate(Rect2(6,y,420,81))
+	for i in 4:
+		var x = 7+i*105
+		var cost = price(i)
+		var active = state.cash>=cost
+		if i>0:
+			draw_line(Vector2(x,y+9),Vector2(x,y+72),Color("435166"),1)
+		label(x+3,y+22,97,LABELS[i],15,WHITE)
+		label(x+3,y+42,97,"ур. "+number(state.levels[i]),12,ICE)
+		if active:
+			draw_rect(Rect2(x+8,y+50,89,24),Color("67421d"))
+		label(x+6,y+68,92,number(cost)+" Б",14,BRASS if active else METAL)
+	if done>=total:
+		plate(Rect2(95,438,242,48),BRASS)
+		label(100,468,232,"Новая планета  ›" if state.area==11 else "Дальше  ·  участок %02d  ›"%(state.area+2),16,BRASS)
+	elif state.removed.is_empty() and finger==-1 and not state.legacy and state.planet==0:
+		plate(Rect2(83,231,266,45))
+		label(88,250,256,"Удерживайте магнит над ломом",14)
+		label(88,268,256,"Отпустите груз над приёмником",13,BRASS)
+		for j in 9:
+			var t = fposmod(clock*.45+j/9.0,1.0)
+			var p = Vector2(253,355).lerp(BIN-Vector2(0,29),t)
+			p.x+=sin(t*PI)*34
+			draw_circle(p,1.8,BRASS)
+	if fade>0 or not saved:
+		plate(Rect2(32,top+100,368,35))
+		label(38,top+123,356,hint if saved else "Не удалось записать прогресс",14,BRASS)
 
-func _draw_effects():
-	for s in sparks: draw_circle(s[0],2.2,Color("ffcb61",clampf(s[2]*2,0,1)))
+func _draw_sale():
+	if flash<=0:
+		return
+	var count = mini(10,sale_values.size())
+	for i in count:
+		var t = clampf((1.05-flash-.28*i/maxi(1,count))/.73,0,1)
+		if t<=0 or t>=1:
+			continue
+		var p = BIN.lerp(Vector2(348,top+42),t*t)
+		p.x-=sin(t*PI)*(42+(i%4)*37)
+		label(p.x-42,p.y-23,84,"+"+number(sale_values[i]),15,BRASS)
+	label(247,480,174,"+"+number(gain)+" Б",21,BRASS)
 
-func _draw_settings():
-	var f=ThemeDB.fallback_font
-	draw_rect(Rect2(43,230,346,230),Color(0.025,0.045,0.075,0.98)); draw_rect(Rect2(43,230,346,3),Color("ffc14a"))
-	draw_string(f,Vector2(66,266),"НАСТРОЙКИ",HORIZONTAL_ALIGNMENT_LEFT,220,17,Color("fff0d4"))
-	var rows=["Фоновый звук · %d"%state.amb,"Эффекты · %d"%state.fx,"Вибрация · %s"%("вкл" if state.vibrate else "выкл")]
+func _draw_controls():
+	draw_rect(Rect2(-80,-250,592,1268),Color("030916b8"))
+	plate(Rect2(48,212,336,428))
+	if confirming:
+		label(61,275,310,"Начать новый цикл?",21)
+		label(61,320,310,"Лом и уровни будут сброшены.",15)
+		label(61,350,310,"Постоянный бонус к продаже",15)
+		label(61,387,310,"+%d%%  →  +%d%%"%[25*state.prestige,25*(state.prestige+1)],21,BRASS)
+		label(65,497,143,"Назад",16)
+		label(221,497,143,"Начать",16,BRASS)
+		return
+	label(60,249,312,"Настройки",20)
+	label(60,274,312,"Бонус цикла  +%d%%"%(25*state.prestige),14,BRASS)
+	var rows = ["Фон","Эффекты","Вибрация"]
+	var values = [str(state.amb)+" / 4",str(state.fx)+" / 4","Вкл." if state.vibrate else "Выкл."]
 	for i in 3:
-		var y=288+i*58
-		draw_rect(Rect2(61,y,310,45),Color("1b2b3e")); draw_string(f,Vector2(77,y+28),rows[i],HORIZONTAL_ALIGNMENT_LEFT,270,13,Color("d6e0e5"))
-	draw_string(f,Vector2(250,455),"FPS %d"%Engine.get_frames_per_second(),HORIZONTAL_ALIGNMENT_LEFT,110,12,Color("55d9de"))
+		var y = 288+i*58
+		draw_rect(Rect2(68,y,296,49),Color("1c3046"))
+		label(82,y+31,176,rows[i],16,WHITE,HORIZONTAL_ALIGNMENT_LEFT)
+		label(262,y+31,87,values[i],16,ICE,HORIZONTAL_ALIGNMENT_RIGHT)
+	plate(Rect2(68,468,296,54))
+	label(72,501,288,"Новый цикл  ·  +25%" if can_reset() else "Сначала очистите участок",15,BRASS if can_reset() else METAL)
+	label(65,546,302,"Каждый уровень повышает цену лома",12,METAL)
+	plate(Rect2(68,560,296,52))
+	label(72,592,288,"Сбросить уровни и вернуть болты",14,ICE)
+	label(61,631,310,"Выйти  ·  коснитесь за пределами окна",12,METAL)
+
