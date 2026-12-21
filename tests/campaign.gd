@@ -141,6 +141,10 @@ func run():
  if fails.is_empty(): print("PASS planet=1 area_cleared=true prestige=%d sales=%d restart=ok"%[y.state.prestige,planet_one_sales])
  else:
   for f in fails: push_error(f)
+ # Finish the single-piece unload timers before removing the audio node.
+ await create_timer(0.15).timeout
  y.queue_free()
  await process_frame
+ # Let the audio thread release queued voices after the fast-forwarded campaign.
+ await create_timer(0.25).timeout
  quit(fails.size())

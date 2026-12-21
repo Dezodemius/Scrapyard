@@ -32,8 +32,8 @@ def run(cmd): subprocess.run([str(x) for x in cmd], check=True)
 def main():
     ap = argparse.ArgumentParser(description='Patch targetSdkVersion to 36, align and debug-sign an Android APK.')
     ap.add_argument('input', type=Path); ap.add_argument('output', type=Path)
-    ap.add_argument('--sdk', type=Path, default=Path(os.environ.get('ANDROID_SDK_ROOT', r'F:\Android\Sdk')))
-    ap.add_argument('--keystore', type=Path, default=Path('work/editor_data/keystores/debug.keystore'))
+    ap.add_argument('--sdk', type=Path, default=Path(os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME') or Path(os.environ.get('LOCALAPPDATA', '')) / 'Android' / 'Sdk'))
+    ap.add_argument('--keystore', type=Path, default=Path(os.environ.get('SCRAPYARD_KEYSTORE') or Path(__file__).parent / '.local' / 'editor_data' / 'keystores' / 'debug.keystore'))
     args = ap.parse_args(); build = args.sdk / 'build-tools' / '35.0.0'
     align, signer = build / 'zipalign.exe', build / 'apksigner.bat'
     for tool in (align, signer, args.keystore):

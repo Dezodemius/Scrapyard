@@ -6,3 +6,8 @@ Scrapyard.png
 Sound-check.wav
 *.keystore
 .android/
+.local/
+*.jks
+*.p12
+*.pem
+.env
