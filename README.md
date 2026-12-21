@@ -1,4 +1,4 @@
-# Scrapyard v1.1.1
+# Scrapyard v1.1.2
 
 ## Установка
 

@@ -33,6 +33,10 @@ func sprite(k,p,dims):
 	var half = PARTS.get_size()/2
 	draw_texture_rect_region(PARTS,Rect2(p-dims*.5,dims),Rect2(Vector2(k%2,k/2)*half,half))
 
+func _ready():
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	super()
+
 func _draw():
 	if splash>0:
 		var frame = get_viewport_rect().size/scale
@@ -59,14 +63,28 @@ func _draw():
 	if settings:
 		_draw_controls()
 
+# Trim the uneven transparent margins so each pickup stays centred.
+const SCRAP_REGIONS = [
+	Rect2(29,45,264,264), Rect2(333,95,284,168),
+	Rect2(656,29,274,286), Rect2(967,45,260,264),
+	Rect2(15,348,278,274), Rect2(319,393,294,179),
+	Rect2(639,336,287,291), Rect2(965,338,262,286),
+	Rect2(0,628,296,302), Rect2(319,638,299,291),
+	Rect2(637,643,299,287), Rect2(939,680,315,221),
+	Rect2(0,991,314,211), Rect2(316,1006,312,196),
+	Rect2(630,990,306,217), Rect2(938,991,316,211)
+]
+const SCRAP_WIDTH = [20,26,23,20,22,27,49,46,52,51,55,97,103,102,92,104]
+
 func scrap(item,p,factor=1.0):
 	if item.k==16:
 		var side = 132 if state.area==0 else 96
 		sprite(0,p,Vector2(side,side)*factor)
 	else:
-		var dims = Vector2(128,112)*factor
-		var uv = Rect2(item.k%8*128,768+int(item.k/8)*112,128,112)
-		draw_texture_rect_region(ATLAS,Rect2(p-dims*.5,dims),uv,Color(1.23,1.22,1.18))
+		var uv = SCRAP_REGIONS[item.k]
+		var dims = uv.size * (SCRAP_WIDTH[item.k] * factor / uv.size.x)
+		var light = 1.32 if item.k < 6 else 1.12
+		draw_texture_rect_region(ATLAS,Rect2(p-dims*.5,dims),uv,Color(light,light,light))
 
 func _draw_heap():
 	for i in pieces.size():
