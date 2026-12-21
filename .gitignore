@@ -1,0 +1,8 @@
+game/.godot/
+*.apk
+*.idsig
+*.zip
+Scrapyard.png
+Sound-check.wav
+*.keystore
+.android/
