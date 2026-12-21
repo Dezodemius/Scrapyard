@@ -193,14 +193,23 @@ func _draw_sale():
 
 func _draw_controls():
 	draw_rect(Rect2(-80,-250,592,1268),Color("030916b8"))
-	plate(Rect2(48,212,336,428))
-	if confirming:
-		label(61,275,310,"Начать новый цикл?",21)
-		label(61,320,310,"Лом и уровни будут сброшены.",15)
-		label(61,350,310,"Постоянный бонус к продаже",15)
-		label(61,387,310,"+%d%%  →  +%d%%"%[25*state.prestige,25*(state.prestige+1)],21,BRASS)
-		label(65,497,143,"Назад",16)
-		label(221,497,143,"Начать",16,BRASS)
+	plate(Rect2(48,212,336,442))
+	if confirming or restarting:
+		var accent = Color("ffab86") if restarting else BRASS
+		label(61,271,310,"Начать заново?" if restarting else "Начать новый цикл?",21,accent)
+		label(61,313,310,"Вы вернётесь к первому ведру.",15)
+		label(61,342,310,"Прогресс, болты и улучшения",15)
+		label(61,364,310,"будут сброшены.",15)
+		if restarting:
+			label(61,408,310,"Престиж останется прежним",15,ICE)
+			label(61,432,310,"Бонус  +%d%%"%(25*state.prestige),15,ICE)
+		else:
+			label(61,408,310,"Бонус престижа",15,BRASS)
+			label(61,432,310,"+%d%%  →  +%d%%"%[25*state.prestige,25*(state.prestige+1)],17,BRASS)
+		plate(Rect2(65,468,143,54),METAL)
+		plate(Rect2(221,468,143,54),accent)
+		label(68,501,137,"Отмена",16)
+		label(225,501,135,"Начать заново" if restarting else "Новый цикл",15,accent)
 		return
 	label(60,249,312,"Настройки",20)
 	label(60,274,312,"Бонус цикла  +%d%%"%(25*state.prestige),14,BRASS)
@@ -211,10 +220,10 @@ func _draw_controls():
 		draw_rect(Rect2(68,y,296,49),Color("1c3046"))
 		label(82,y+31,176,rows[i],16,WHITE,HORIZONTAL_ALIGNMENT_LEFT)
 		label(262,y+31,87,values[i],16,ICE,HORIZONTAL_ALIGNMENT_RIGHT)
-	plate(Rect2(68,468,296,54))
-	label(72,501,288,"Новый цикл  ·  +25%" if can_reset() else "Сначала очистите участок",15,BRASS if can_reset() else METAL)
-	label(65,546,302,"Каждый уровень повышает цену лома",12,METAL)
-	plate(Rect2(68,560,296,52))
-	label(72,592,288,"Сбросить уровни и вернуть болты",14,ICE)
-	label(61,631,310,"Выйти  ·  коснитесь за пределами окна",12,METAL)
-
+	plate(Rect2(68,468,296,48))
+	label(72,498,288,"Престиж  ·  +25%" if can_reset() else "Престиж после первого участка",15,BRASS if can_reset() else METAL)
+	plate(Rect2(68,526,296,48),Color("b47357"))
+	label(72,556,288,"Начать заново",16,Color("ffb28b"))
+	plate(Rect2(68,580,296,48))
+	label(72,610,288,"Сбросить уровни и вернуть болты",14,ICE)
+	label(61,645,310,"Для выхода коснитесь за пределами окна",12,METAL)

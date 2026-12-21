@@ -27,6 +27,7 @@ var hint = ""
 var fade = 0.0
 var settings = false
 var confirming = false
+var restarting = false
 var splash = 1.65
 var clock = 0.0
 var squeak = 0.0
@@ -215,28 +216,60 @@ func advance():
 		state.legacy=false
 	build(); save(); return true
 
+func reset_run(earn_prestige: bool):
+	if earn_prestige: state.prestige+=1
+	state.area=0
+	state.planet=0
+	state.cash=0
+	state.levels=[1,1,1,1]
+	state.base_levels=[1,1,1,1]
+	state.spent=[0,0,0,0]
+	state.removed={}
+	state.counts.fill(0)
+	state.legacy=false
+	confirming=false
+	restarting=false
+	settings=false
+	cancel()
+	hint=""
+	fade=0
+	gain=0
+	sale_values.clear()
+	flash=0
+	sparks.clear()
+	collapse.clear()
+	hand=Vector2(219,466)
+	target=hand
+	build()
+	save()
+
 func press(p,id):
-	if splash>0:
-		splash=0
+	if splash>0: splash=0
 	if finger!=-1: return
 	if settings:
-		if p.x<43 or p.x>389 or p.y<230 or p.y>620:
-			settings=false; confirming=false; return
-		if confirming:
-			if p.y>=468 and p.y<=522:
-				if p.x>216:
-					state.prestige+=1; state.cash=0; state.area=0; state.planet=0; state.levels=[1,1,1,1]; state.base_levels=[1,1,1,1]; state.spent=[0,0,0,0]; state.removed={}; state.counts.fill(0); state.legacy=false; confirming=false; settings=false; build(); save()
-				else: confirming=false
-		elif p.y>=288 and p.y<462:
+		if p.x<48 or p.x>384 or p.y<212 or p.y>654:
+			settings=false; confirming=false; restarting=false; return
+		if confirming or restarting:
+			if Rect2(221,468,143,54).has_point(p):
+				reset_run(confirming)
+			elif Rect2(65,468,143,54).has_point(p):
+				confirming=false; restarting=false
+			return
+		if p.y>=288 and p.y<462:
 			match floori((p.y-288)/58):
 				0: state.amb=(state.amb+1)%5; sound.ambient=state.amb
 				1: state.fx=(state.fx+1)%5; sound.effects=state.fx
 				2: state.vibrate=not state.vibrate
 			sound.play("click"); save()
-		elif p.y>=560 and p.y<=612:
-				state.cash+=int(state.spent[0])+int(state.spent[1])+int(state.spent[2])+int(state.spent[3]); state.levels=state.base_levels.duplicate(); state.spent=[0,0,0,0]; settings=false; save()
-		elif p.y>=468 and p.y<=522 and can_reset(): confirming=true
-		else: settings=false
+		elif Rect2(68,580,296,48).has_point(p):
+			state.cash+=int(state.spent[0])+int(state.spent[1])+int(state.spent[2])+int(state.spent[3])
+			state.levels=state.base_levels.duplicate(); state.spent=[0,0,0,0]; settings=false; save()
+		elif Rect2(68,526,296,48).has_point(p):
+			restarting=true
+		elif Rect2(68,468,296,48).has_point(p) and can_reset():
+			confirming=true
+		else:
+			settings=false
 		return
 	if p.x>=370 and p.y<top+65: settings=true; return
 	if p.y>bottom-90:

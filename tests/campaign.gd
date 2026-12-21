@@ -68,7 +68,18 @@ func run():
  if not y.confirming: fails.append("prestige confirmation not opened")
  y.press(Vector2(300,490),0)
  if y.state.prestige!=1 or y.state.planet!=0 or y.state.area!=0 or y.state.counts[0]!=0: fails.append("confirmed prestige did not reset run")
- if fails.is_empty(): print("PASS planet=1 area_cleared=true prestige=%d sales=%d"%[y.state.prestige,planet_one_sales])
+ # Legacy restart can be opened and cancelled without mutating progress.
+ y.state.legacy=true; y.state.cash=99; y.state.levels=[2,3,2,4]; y.state.prestige=1; y.state.amb=3; y.state.fx=4; y.state.vibrate=false
+ y.settings=true; y.press(Vector2(200,550),0)
+ if not y.restarting: fails.append("restart confirmation did not open on legacy save")
+ y.press(Vector2(130,490),0)
+ if y.restarting or y.state.cash!=99 or y.state.legacy!=true or y.state.levels!=[2,3,2,4]: fails.append("cancel changed saved run")
+ y.press(Vector2(200,550),0)
+ y.press(Vector2(300,490),0)
+ if y.state.legacy or y.state.cash!=0 or y.state.area!=0 or y.state.planet!=0 or y.state.levels!=[1,1,1,1] or y.state.counts[0]!=0 or y.state.prestige!=1: fails.append("restart did not reset run while preserving prestige")
+ if y.pieces.size()!=7: fails.append("restart did not build first bucket area")
+ if y.state.amb!=3 or y.state.fx!=4 or y.state.vibrate: fails.append("restart changed audio or vibration settings")
+ if fails.is_empty(): print("PASS planet=1 area_cleared=true prestige=%d sales=%d restart=ok"%[y.state.prestige,planet_one_sales])
  else:
   for f in fails: push_error(f)
  quit(fails.size())
