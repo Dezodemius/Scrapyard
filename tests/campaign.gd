@@ -7,6 +7,52 @@ func run():
  var y=TestYard.new(); root.add_child(y); await process_frame
  y.state.area=0; y.state.planet=0; y.state.prestige=0; y.state.cash=0; y.state.levels=[1,1,1,1]; y.state.removed.clear(); y.state.counts.resize(12); y.state.counts.fill(0); y.state.legacy=false; y.build()
  var fails=[]
+ # Shop transactions use the same press paths as the game.
+ y.shop=false; y.settings=false; y.state.diamonds=0; y.state.owned=[0]; y.state.skin=0
+ y.press(Vector2(170,y.top+21),0)
+ if not y.shop: fails.append("shop button did not open shop")
+ y.press(Vector2(100,338+76*2),0)
+ y.press(Vector2(210,610),0)
+ if y.state.diamonds!=0 or y.state.owned.size()!=1 or y.state.skin!=0: fails.append("insufficient diamonds changed shop state")
+ y.state.diamonds=51
+ for id in range(1,10):
+  var col=(id-1)%3; var row=(id-1)/3
+  y.press(Vector2(100+116*col,338+76*row),0)
+  y.press(Vector2(210,610),0)
+  if not id in y.state.owned or y.state.skin!=id: fails.append("skin purchase/equip failed id=%d"%id)
+  var balance=y.state.diamonds
+  y.press(Vector2(100+116*col,338+76*row),0)
+  y.press(Vector2(210,610),0)
+  if y.state.diamonds!=balance: fails.append("repeated skin tap charged twice id=%d"%id)
+ if y.state.diamonds!=0 or y.state.owned.size()!=10: fails.append("nine skin costs did not total 51 diamonds")
+ y.press(Vector2(100,534),0)
+ y.press(Vector2(210,610),0)
+ if y.state.skin!=0: fails.append("factory skin re-equip failed")
+ y.shop=false; y.state.diamonds=17; y.state.owned=[0,1,2,3,4,5,6,7,8,9]; y.state.skin=8
+ y.reset_run(false)
+ if y.state.diamonds!=17 or y.state.skin!=8 or y.state.owned.size()!=10: fails.append("shop state lost on restart")
+ y.state.area=1; y.reset_run(true)
+ if y.state.diamonds!=17 or y.state.skin!=8 or y.state.owned.size()!=10: fails.append("shop state lost on prestige")
+ y.state.diamonds=0; y.state.owned=[0]; y.state.skin=0
+ y.state.diamonds=17; y.state.owned=[0,1,2,3,4,5,6,7,8,9]; y.state.skin=8
+ y._normalize_state()
+ if y.state.diamonds!=17 or y.state.skin!=8 or y.state.owned.size()!=10: fails.append("shop state lost during normalization")
+ y.state.diamonds=0; y.state.owned=[0]; y.state.skin=0; y.state.prestige=0
+ # Area 11 is a 20-pile heap. Removing a heavy upper pile exposes its base.
+ y.state.area=11; y.state.legacy=false; y.build()
+ if y.pieces.size()!=220 or y.covers.size()<1: fails.append("area 11 did not build a covered 20-pile heap")
+ else:
+  var base=-1; var upper=-1
+  for pile in y.covers.keys():
+   var top_index=y.covers[pile]
+   if y.pieces[top_index].mass>1 and y.visible_piece(top_index):
+    base=pile*11; upper=top_index; break
+  if base<0: fails.append("area 11 has no heavy cover pair")
+  elif not y.visible_piece(upper) or y.visible_piece(base): fails.append("heap cover visibility is incorrect")
+  else:
+   y.pieces[upper].gone=true
+   if not y.visible_piece(base): fails.append("removing heavy cover did not expose heap base")
+ y.state.area=0; y.state.prestige=0; y.build()
  if y.pieces.size()<7: fails.append("first area piece count")
  var first=y.pieces[1]; y.hand=first.pos; y.cooldown=0; y.pick(.01)
  if y.cargo.size()!=0 or y.pulling<0: fails.append("hold-time gate")
@@ -14,6 +60,9 @@ func run():
  if y.cargo.is_empty(): fails.append("hold completion")
  y.release(Vector2(100,300))
  if y.state.cash!=0: fails.append("outside release scored")
+ seed(214783)
+ var heavy_sales=0
+ var light_sales=0
  var guard=0
  while y.state.planet==0 and guard<3000:
   guard+=1
@@ -45,7 +94,17 @@ func run():
   y.hand=q.pos; y.cooldown=0; y.pick(2)
   if y.cargo.is_empty():
    fails.append("accessible piece pickup failed"); break
+  var diamonds_before=y.state.diamonds
+  var sold_mass=q.mass
   y.release(y.BIN)
+  var diamond_delta=y.state.diamonds-diamonds_before
+  if sold_mass>1:
+   heavy_sales+=1
+   if diamond_delta<0 or diamond_delta>1: fails.append("heavy sale diamond award count invalid")
+  else:
+   light_sales+=1
+   if diamond_delta!=0: fails.append("light sale awarded a diamond")
+ if heavy_sales<=80 or y.state.diamonds<=0 or y.state.diamonds>=heavy_sales: fails.append("fixed-seed diamond chance distribution out of range")
  if guard>=3000: fails.append("planet progress guard exhausted")
  if y.state.planet<1: fails.append("planet advance not reached")
  if y.state.area!=0 or y.state.counts[0]!=0: fails.append("next planet reset")
@@ -82,4 +141,6 @@ func run():
  if fails.is_empty(): print("PASS planet=1 area_cleared=true prestige=%d sales=%d restart=ok"%[y.state.prestige,planet_one_sales])
  else:
   for f in fails: push_error(f)
+ y.queue_free()
+ await process_frame
  quit(fails.size())

@@ -6,6 +6,7 @@ const N = 220
 const BASE = Vector2(129,608)
 const BIN = Vector2(336,551)
 const NAMES = ["Сила","Вылет","Объём","Скорость"]
+const SKIN_COST = [0,2,2,2,5,5,5,10,10,10]
 const INK = Color("091323")
 const EDGE = Color("587697")
 const METAL = Color("9bb4cc")
@@ -40,6 +41,9 @@ var sale_values = []
 var flash = 0.0
 var saved = true
 var loaded_backup = false
+var shop = false
+var preview_skin = 0
+var gem_flights = []
 var fps_log_timer = 0.0
 
 func _ready():
@@ -84,6 +88,11 @@ func _normalize_state():
 	if not state.has("removed"): state.removed={}
 	if not state.has("spent"): state.spent=[0,0,0,0]
 	if not state.has("base_levels"): state.base_levels=state.levels.duplicate()
+	state.diamonds=maxi(0,int(state.get("diamonds",0)))
+	if not state.has("owned"): state.owned=[0]
+	if not 0 in state.owned: state.owned.append(0)
+	state.skin=clampi(int(state.get("skin",0)),0,9)
+	if not state.skin in state.owned: state.skin=0
 
 func layout():
 	var size = get_viewport_rect().size
@@ -177,6 +186,7 @@ func build():
 				if state.area >= 2:
 					offset = Vector2.RIGHT.rotated(j * 2.4) * rng.randf_range(14, 32)
 			pieces.append({id=id,pile=pile,k=k,mass=mass,pos=center+offset,gone=state.removed.has(id)})
+	arrange_heap()
 
 func _legacy_build():
 	pieces.clear()
@@ -191,13 +201,46 @@ func _legacy_build():
 			var offset = Vector2.ZERO if j == 0 else Vector2.RIGHT.rotated(j * 2.4) * rng.randf_range(14, 32)
 			var k = heavy if j == 0 else rng.randi_range(0, 5)
 			pieces.append({id=id,pile=pile,pos=center+offset,k=k,mass=3 if k >= 11 else (2 if k >= 6 else 1),gone=state.removed.has(id)})
+	arrange_heap()
+
+var covers = {}
+func arrange_heap():
+	covers.clear()
+	if state.area<2 and not state.legacy: return
+	var rows={2:[1,1],3:[2,1],4:[3,1],5:[3,2],6:[3,2,1],8:[4,3,1],10:[4,3,2,1],12:[5,4,2,1],15:[5,4,3,2,1],20:[6,5,4,3,2]}[pieces.size()/11]
+	var rng=RandomNumberGenerator.new()
+	rng.seed=state.planet*1000003+state.area*7919+3214
+	var lower=[]
+	var pile=0
+	for row in rows.size():
+		var current=[]
+		var drift=rng.randf_range(-28,28)
+		for col in rows[row]:
+			var x=216+drift+(col-(rows[row]-1)*.5)*minf(77,300.0/maxi(1,rows[row]-1))+rng.randf_range(-13,13)
+			var center=Vector2(clampf(x,64,368),394-row*45+rng.randf_range(-11,11))
+			if state.legacy and state.area==0: center.y=410-row*23+rng.randf_range(-4,4)
+			var shift=center-pieces[pile*11].pos
+			for j in 11: pieces[pile*11+j].pos+=shift
+			current.append(pile)
+			pile+=1
+		for base in lower:
+			var best=INF
+			for upper in current:
+				var distance=absf(pieces[base*11].pos.x-pieces[upper*11].pos.x)
+				if distance<best:
+					covers[base]=upper*11
+					best=distance
+		lower=current
+
+func exposed(i):
+	var pile=pieces[i].pile
+	return not covers.has(pile) or pieces[covers[pile]].gone
+
+func surface_piece(i):
+	return not pieces[i].gone and ((state.area<2 and not state.legacy) or i%11<7 or pieces[i-i%11].gone)
 
 func visible_piece(i):
-	if state.planet == 0 and state.area < 2 and not state.legacy:
-		return not pieces[i].gone
-	if state.legacy:
-		return not pieces[i].gone and (i % 11 < 7 or pieces[i - i % 11].gone)
-	return not pieces[i].gone and (i % 11 < 7 or pieces[i - i % 11].gone)
+	return surface_piece(i) and exposed(i)
 
 func tell(msg): hint=msg; fade=1.65
 func reject(msg):
@@ -235,6 +278,7 @@ func reset_run(earn_prestige: bool):
 	fade=0
 	gain=0
 	sale_values.clear()
+	gem_flights.clear()
 	flash=0
 	sparks.clear()
 	collapse.clear()
@@ -246,6 +290,25 @@ func reset_run(earn_prestige: bool):
 func press(p,id):
 	if splash>0: splash=0
 	if finger!=-1: return
+	if shop:
+		if not Rect2(24,108,384,555).has_point(p) or (p.x>347 and p.y<168):
+			shop=false; save(); return
+		if Rect2(42,300,348,228).has_point(p):
+			var column=clampi(int((p.x-42)/116),0,2)
+			var row=clampi(int((p.y-300)/76),0,2)
+			preview_skin=1+row*3+column
+			return
+		if Rect2(42,534,348,40).has_point(p): preview_skin=0; return
+		if Rect2(75,587,282,52).has_point(p):
+			if preview_skin in state.owned:
+				state.skin=preview_skin; save()
+			elif state.diamonds>=SKIN_COST[preview_skin]:
+				state.diamonds-=SKIN_COST[preview_skin]
+				state.owned.append(preview_skin); state.skin=preview_skin; save()
+			return
+		return
+	if Rect2(127,top+3,116,39).has_point(p) and not settings:
+		shop=true; preview_skin=state.skin; return
 	if settings:
 		if p.x<48 or p.x>384 or p.y<212 or p.y>654:
 			settings=false; confirming=false; restarting=false; return
@@ -295,15 +358,21 @@ func over_bin(p): return Rect2(260,494,165,146).has_point(p)
 func release(p):
 	if cargo.size()>0 and over_bin(p):
 		var kinds=[]; gain=0; sale_values.clear()
+		var earned_diamond=false
 		for i in cargo:
 			var item=pieces[i]; item.gone=true; state.removed[item.id]=true; state.counts[state.area]+=1
+			if item.mass>1 and randf()<.25:
+				state.diamonds+=1
+				gem_flights.append([item.pos,0.0])
+				earned_diamond=true
 			var payout=maxi(1,int(10*item.mass*(state.planet+1)*(state.planet+1)*(1+state.area*.45)*prestige()*(1+.025*(state.levels[0]+state.levels[1]+state.levels[2]+state.levels[3]-4))))
 			gain+=payout; sale_values.append(payout); kinds.append(item.k)
 			if item.mass>1: collapse[item.pile]=.42; burst(item.pos,9)
 		state.cash+=gain; flash=1.05; burst(BIN,5+weight*3); sound.unload(kinds)
+		if earned_diamond: sound.play("ring",1.35)
 		if state.vibrate: Input.vibrate_handheld(12+weight*4,.42)
 		fade=0; save()
-	elif weight: tell("Отпустите над жёлтым лотком")
+
 	cancel()
 
 func _input(e):
@@ -375,4 +444,7 @@ func _process(dt):
 	for key in collapse.keys():
 		collapse[key]-=dt
 		if collapse[key]<=0: collapse.erase(key)
+	for i in range(gem_flights.size()-1,-1,-1):
+		gem_flights[i][1]+=dt
+		if gem_flights[i][1]>=1.25: gem_flights.remove_at(i)
 	queue_redraw()
