@@ -7,6 +7,7 @@ var motor
 var rain
 var ambient = 2
 var effects = 3
+var environment = 0
 var phrase = 12.0
 var beat = 0
 
@@ -52,7 +53,8 @@ func drive(active, load_ratio):
 		motor.stop()
 
 func _process(dt):
-	rain.volume_db = -24 + (ambient-2)*5 if ambient else -80
+	rain.pitch_scale = [1.0,.52,.68][environment]
+	rain.volume_db = [-24,-30,-28][environment] + (ambient-2)*5 if ambient else -80
 	phrase -= dt
 	if phrase <= 0:
 		play("note",[1.0,1.5,1.19,[.75,1.0,1.33].pick_random()][beat],-23)
@@ -60,10 +62,17 @@ func _process(dt):
 		phrase = randf_range(.44,1.1) if beat else randf_range(24,49)
 
 func unload(kinds):
-	for k in kinds:
+	if effects==0: return
+	for i in mini(kinds.size(),8):
+		var k=kinds[i]
 		var key = "ring" if k<6 else ("thud" if k<8 else "tin")
 		play(key,randf_range(.76,1.18) if k<11 else .65,-17 if k<6 else -10)
 		await get_tree().create_timer(randf_range(.045,.086)).timeout
 	if kinds.size()>=4:
 		play("thud",.87,-15)
+
+func _exit_tree():
+	if motor: motor.stop()
+	if rain: rain.stop()
+	for voice in voices: voice.stop()
 
